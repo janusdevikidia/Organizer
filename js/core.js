@@ -136,6 +136,7 @@ function normalize(raw) {
       id: safeId(t.id),
       title: str(t.title, 200),
       details: str(t.details, 5000),
+      time: /^([01]\d|2[0-3]):[0-5]\d$/.test(t.time) ? t.time : '',
       due: isDate(t.due) ? t.due : '',
       priority: PRIORITY[t.priority] ? t.priority : 'medium',
       category: str(t.category, 30),
@@ -147,6 +148,16 @@ function normalize(raw) {
       spawned: t.spawned ? safeId(t.spawned) : '',
       createdAt: str(t.createdAt, 30) || new Date().toISOString(),
     })).filter((t) => t.title),
+    lists: list(raw.lists).map((l) => ({
+      id: safeId(l.id),
+      name: str(l.name, 60) || 'Liste',
+      items: list(l.items).map((i) => ({ id: safeId(i.id), title: str(i.title, 200), done: !!i.done })).filter((i) => i.title),
+    })),
+    habits: list(raw.habits).map((h) => ({
+      id: safeId(h.id),
+      name: str(h.name, 60),
+      log: Array.isArray(h.log) ? [...new Set(h.log.filter(isDate))].sort() : [],
+    })).filter((h) => h.name),
     notes: list(raw.notes).map((n) => ({
       id: safeId(n.id),
       title: str(n.title, 120),
@@ -214,3 +225,30 @@ function score(t) {
   return s;
 }
 const bySmart = (a, b) => (a.done - b.done) || (score(b) - score(a)) || a.createdAt.localeCompare(b.createdAt);
+
+// Nombre de jours d'affilée ; aujourd'hui pas encore coché ne casse pas la série.
+function streakOf(dates) {
+  const set = new Set(dates);
+  let day = set.has(today()) ? today() : addDays(today(), -1), n = 0;
+  while (set.has(day)) { n++; day = addDays(day, -1); }
+  return n;
+}
+
+// Fichier .ics : l'agenda du téléphone se charge du rappel.
+function toICS(t) {
+  const clean = (v) => String(v).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+  const day = t.due.replace(/-/g, '');
+  const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  const rule = { daily: 'DAILY', weekly: 'WEEKLY', monthly: 'MONTHLY' }[t.repeat];
+  return [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Organizer//FR', 'BEGIN:VEVENT',
+    `UID:${t.id}@organizer`, `DTSTAMP:${stamp}`,
+    t.time ? `DTSTART:${day}T${t.time.replace(':', '')}00` : `DTSTART;VALUE=DATE:${day}`,
+    t.time ? 'DURATION:PT30M' : 'DURATION:P1D',
+    rule ? `RRULE:FREQ=${rule}` : '',
+    `SUMMARY:${clean(t.title)}`, t.details ? `DESCRIPTION:${clean(t.details)}` : '',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${clean(t.title)}`,
+    t.time ? 'TRIGGER:-PT10M' : 'TRIGGER:PT9H', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].filter(Boolean).join('\r\n');
+}

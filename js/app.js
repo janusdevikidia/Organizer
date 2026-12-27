@@ -2,12 +2,10 @@
 // Navigation, actions et interactions.
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const view = $('#view'), dialog = $('#dialog'), quickInput = $('#quick-input'), search = $('#search');
+const view = $('#view'), dialog = $('#dialog'), search = $('#search'), searchBar = $('#search-bar');
 
-const NAV = [
-  ['today', "Aujourd'hui", "Jour"], ['tasks', 'Tâches', 'Tâches'], ['calendar', 'Calendrier', 'Agenda'],
-  ['notes', 'Notes', 'Notes'], ['focus', 'Concentration', 'Focus'], ['stats', 'Statistiques', 'Stats'],
-];
+const NAV = [['today', "Aujourd'hui"], ['planning', 'Planning'], ['lists', 'Listes']];
+const SECTION = { calendar: 'planning', notes: 'lists', list: 'lists' };
 const TIMER_KEY = 'organizer-timer';
 
 function loadTimer() {
@@ -19,7 +17,8 @@ function loadTimer() {
 }
 
 const ui = { category: '', showDone: false, month: today().slice(0, 7), day: today(), focusTask: '', timer: loadTimer() };
-const currentPage = () => location.hash.replace('#/', '') || 'today';
+const currentRoute = () => location.hash.replace('#/', '').split('/');
+const currentPage = () => currentRoute()[0] || 'today';
 
 function applyTheme() {
   const { theme, accent } = state.settings;
@@ -30,17 +29,19 @@ function applyTheme() {
 }
 
 function renderNav(page) {
-  const late = state.tasks.filter((t) => !t.done && t.due && t.due <= today()).length;
-  const link = ([id, long, short], mobile) => `<a href="#/${id}" class="${page === id ? 'active' : ''}" ${page === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${mobile ? short : long}</span>${!mobile && id === 'today' && late ? `<b class="count">${late}</b>` : ''}</a>`;
-  $('#side-nav').innerHTML = NAV.map((n) => link(n)).join('');
-  $('#bottom-nav').innerHTML = NAV.map((n) => link(n, true)).join('');
+  const due = state.tasks.filter((t) => !t.done && t.due && t.due <= today()).length;
+  const current = SECTION[page] || page;
+  const html = NAV.map(([id, label]) => `<a href="#/${id}" class="${current === id ? 'active' : ''}" ${current === id ? 'aria-current="page"' : ''}>${icon(id === 'planning' ? 'calendar' : id)}<span>${label}</span>${id === 'today' && due ? `<b class="count">${due}</b>` : ''}</a>`).join('');
+  $('#side-nav').innerHTML = html;
+  $('#bottom-nav').innerHTML = html;
 }
 
 function render() {
+  const [, id] = currentRoute();
   const page = currentPage();
   const q = search.value.trim();
-  const views = { today: todayView, tasks: tasksView, calendar: calendarView, notes: notesView, focus: focusView, stats: statsView, settings: settingsView };
-  view.innerHTML = q ? searchView(q) : (views[page] || todayView)(ui);
+  const views = { today: todayView, planning: planningView, calendar: calendarView, lists: listsView, list: listView, notes: notesView, focus: focusView, stats: statsView, settings: settingsView };
+  view.innerHTML = q ? searchView(q) : (views[page] || todayView)(ui, id);
   renderNav(views[page] ? page : 'today');
   applyTheme();
   $('#warning').textContent = storageProblem;
@@ -105,9 +106,64 @@ function toggle(id) {
 
 function openDialog(html) {
   dialog.innerHTML = html;
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
 }
-const editTask = (id) => findTask(id) && openDialog(taskDialog(findTask(id)));
+const editTask = (id) => findTask(id) && openDialog(taskDialog(findTask(id), false));
+
+function addTask(due) {
+  const page = currentPage();
+  const draft = { id: '', title: '', due: due ?? (page === 'planning' ? '' : today()), time: '', repeat: '', priority: 'medium', category: page === 'planning' ? ui.category : '', subtasks: [], details: '' };
+  if (page === 'calendar' && !due) draft.due = ui.day;
+  defaults = { due: draft.due, category: draft.category };
+  openDialog(taskDialog(draft, true));
+  touched = new Set(due ? ['when'] : []);
+  keepText = false;
+  dialog.querySelector('[name=title]').focus();
+}
+
+// Les mots comme « demain » dans le titre règlent les choix, tant qu'on n'y a pas touché.
+let touched = new Set(), keepText = false, defaults = {};
+
+function recognize(form) {
+  const p = parseQuick(form.elements.title.value, state.categories);
+  const note = $('#recognized');
+  const found = !keepText && (p.due || p.category || p.repeat || p.priority !== 'medium');
+  const set = (name, value) => { const el = [...form.querySelectorAll(`[name=${name}]`)].find((x) => x.value === value); if (el) el.checked = true; return !!el; };
+  if (!touched.has('when')) {
+    const due = found && p.due ? p.due : defaults.due;
+    if (!set('when', due)) set('when', 'custom');
+    form.elements.date.value = due;
+    form.elements.date.hidden = form.elements.when.value !== 'custom';
+  }
+  if (!touched.has('category')) set('category', found && p.category ? p.category : defaults.category);
+  if (!touched.has('repeat')) form.elements.repeat.value = found ? p.repeat : '';
+  if (!touched.has('important')) form.elements.important.checked = !!found && p.priority === 'high';
+  note.hidden = !found;
+  if (found) note.innerHTML = `Titre enregistré : <b>${esc(p.title || '…')}</b> · <button type="button" class="link" data-action="keep-text">Garder mon texte tel quel</button>`;
+}
+
+// Préparer ma journée
+let planQueue = [], planTotal = 0, planBackup = null;
+function planNext() {
+  const t = planQueue.length && findTask(planQueue[0]);
+  if (t) openDialog(planDialog(t, planTotal - planQueue.length + 1, planTotal));
+  else dialog.close();
+}
+dialog.addEventListener('close', () => {
+  if (!planBackup) return;
+  const backup = planBackup;
+  planBackup = null;
+  if (JSON.stringify(backup) !== JSON.stringify(state.tasks)) toast('Journée préparée', () => { state.tasks = backup; });
+});
+
+function moveTask(id, due) {
+  const t = findTask(id);
+  const before = t.due;
+  t.due = due;
+  t.repeatDay = 0;
+  commit();
+  toast(`Reportée : ${friendlyDate(due).toLowerCase()}`, () => { if (findTask(id)) findTask(id).due = before; });
+}
 const editNote = (id) => openDialog(noteDialog(state.notes.find((n) => n.id === id) || { id: '', title: '', body: '', color: '', pinned: false }));
 
 // --- Minuteur ---
@@ -153,7 +209,20 @@ function loadDemo() {
   add('Réviser le chapitre 3', 2, 'Études');
   add('Arroser les plantes', 1, 'Perso', 'low', { repeat: 'weekly' });
   add('Planifier les vacances', null, 'Perso', 'low');
+  add('Rappeler le dentiste', -1, 'Perso');
+  state.habits.push({ id: uid(), name: 'Lire 10 pages', log: [addDays(today(), -2), addDays(today(), -1)] });
+  state.lists.push({ id: uid(), name: 'Courses', items: TEMPLATES.Courses.map((title) => ({ id: uid(), title, done: false })) });
   state.notes.push({ id: uid(), title: 'Idées', body: 'Une note épinglée reste toujours en haut.', pinned: true, color: COLORS[3], updatedAt: new Date().toISOString() });
+}
+
+const findList = (id) => state.lists.find((l) => l.id === id);
+
+function download(name, text, type) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 const ACTIONS = {
@@ -169,12 +238,6 @@ const ACTIONS = {
   'clear-done': () => remove('tasks', state.tasks.filter((t) => t.done && (!ui.category || t.category === ui.category)).map((t) => t.id), 'Tâches terminées supprimées'),
   filter: (el) => { ui.category = el.dataset.value; render(); },
   'show-done': () => { ui.showDone = !ui.showDone; render(); },
-  reschedule: () => {
-    const before = state.tasks.filter((t) => !t.done && t.due && t.due < today()).map((t) => [t.id, t.due]);
-    before.forEach(([id]) => { findTask(id).due = today(); });
-    commit();
-    toast(`${before.length} tâches reportées`, () => before.forEach(([id, due]) => { if (findTask(id)) findTask(id).due = due; }));
-  },
   demo: () => { loadDemo(); commit(); },
   day: (el) => { ui.day = el.dataset.value; ui.month = ui.day.slice(0, 7); render(); },
   month: (el) => {
@@ -185,7 +248,65 @@ const ACTIONS = {
     ui.day = step ? `${ui.month}-01` : today();
     render();
   },
-  'new-on-day': () => { quickInput.value = ` ${fmtDate(ui.day, { day: '2-digit', month: '2-digit', year: 'numeric' })}`; quickInput.focus(); quickInput.setSelectionRange(0, 0); preview(); },
+  'new-task': (el) => addTask(el.dataset.due),
+  'keep-text': () => { keepText = true; recognize(dialog.querySelector('form')); },
+  postpone: (el) => openDialog(postponeDialog(findTask(el.dataset.id))),
+  move: (el) => { dialog.close(); moveTask(el.dataset.id, el.dataset.value); },
+  plan: () => {
+    planQueue = state.tasks.filter((t) => !t.done && t.due && t.due < today()).sort(bySmart).map((t) => t.id);
+    planTotal = planQueue.length;
+    planBackup = structuredClone(state.tasks);
+    planNext();
+  },
+  decide: (el) => {
+    const t = findTask(el.dataset.id), what = el.dataset.value;
+    if (t && what === 'delete') state.tasks = state.tasks.filter((x) => x.id !== t.id);
+    else if (t && what === 'done') toggle(t.id);
+    else if (t) t.due = what === 'today' ? today() : what === 'tomorrow' ? addDays(today(), 1) : nextWeekday(1);
+    planQueue.shift();
+    commit();
+    planNext();
+  },
+  habit: (el) => {
+    const h = state.habits.find((x) => x.id === el.dataset.id);
+    h.log = h.log.includes(today()) ? h.log.filter((d) => d !== today()) : [...h.log, today()];
+    commit();
+  },
+  'edit-habit': (el) => openDialog(habitDialog(state.habits.find((h) => h.id === el.dataset.id))),
+  'delete-habit': (el) => { dialog.close(); remove('habits', [el.dataset.id], 'Habitude supprimée'); },
+  'new-list': (el) => {
+    const name = el.dataset.value;
+    const list = { id: uid(), name: name === 'Liste vide' ? 'Nouvelle liste' : name, items: TEMPLATES[name].map((title) => ({ id: uid(), title, done: false })) };
+    state.lists.push(list);
+    save();
+    location.hash = `#/list/${list.id}`;
+  },
+  item: (el) => { const i = findList(el.dataset.list).items.find((x) => x.id === el.dataset.id); i.done = !i.done; commit(); },
+  'delete-item': (el) => {
+    const list = findList(el.dataset.list);
+    const index = list.items.findIndex((x) => x.id === el.dataset.id);
+    const [gone] = list.items.splice(index, 1);
+    commit();
+    toast('Élément retiré', () => findList(list.id)?.items.splice(index, 0, gone));
+  },
+  uncheck: (el) => {
+    const list = findList(el.dataset.id);
+    const ids = list.items.filter((i) => i.done).map((i) => i.id);
+    list.items.forEach((i) => { i.done = false; });
+    commit();
+    toast('Liste remise à zéro', () => findList(list.id)?.items.forEach((i) => { if (ids.includes(i.id)) i.done = true; }));
+  },
+  'delete-list': (el) => { location.hash = '#/lists'; remove('lists', [el.dataset.id], 'Liste supprimée'); },
+  ics: (el) => {
+    const t = findTask(el.dataset.id);
+    if (!t.due) return toast("Donne d'abord une date à la tâche, puis enregistre.");
+    download(`rappel-${t.due}.ics`, toICS(t), 'text/calendar');
+  },
+  focus: (el) => { ui.focusTask = el.dataset.id; dialog.close(); location.hash = '#/focus'; },
+  'toggle-search': () => {
+    searchBar.hidden = !searchBar.hidden;
+    if (searchBar.hidden) { search.value = ''; render(); } else search.focus();
+  },
   'timer-set': (el) => { const m = Number(el.dataset.value); ui.timer = { length: m, end: 0, left: m * 60 }; saveTimer(); render(); },
   'timer-toggle': () => {
     const t = ui.timer;
@@ -202,15 +323,9 @@ const ACTIONS = {
     commit();
     toast('Catégorie retirée (les tâches sont conservées)', () => state.categories.splice(index, 0, gone));
   },
-  export: () => {
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
-    link.download = `organizer-${today()}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  },
+  export: () => download(`organizer-${today()}.json`, JSON.stringify(state, null, 2), 'application/json'),
   wipe: () => {
-    if (!confirm('Effacer toutes les tâches, notes et réglages de cet appareil ?')) return;
+    if (!confirm('Effacer toutes les tâches, listes, notes, habitudes et réglages de cet appareil ?')) return;
     const backup = state;
     state = normalize({});
     commit();
@@ -223,32 +338,14 @@ document.addEventListener('click', (e) => {
   if (el) ACTIONS[el.dataset.action]?.(el);
 });
 
-function preview() {
-  const p = parseQuick(quickInput.value, state.categories);
-  const tags = [];
-  if (p.due) tags.push(friendlyDate(p.due));
-  if (p.repeat) tags.push(`↻ ${REPEAT[p.repeat]}`);
-  if (p.priority !== 'medium') tags.push(`Priorité ${PRIORITY[p.priority].label.toLowerCase()}`);
-  if (p.category) tags.push(p.category);
-  $('#quick-preview').innerHTML = tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('');
-}
-quickInput.addEventListener('input', preview);
-
-$('#quick').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const fields = parseQuick(quickInput.value, state.categories);
-  if (!fields.title) return quickInput.focus();
-  const page = currentPage();
-  if (!fields.category && page === 'tasks') fields.category = ui.category;
-  if (!fields.due && page === 'today') fields.due = today();
-  if (!fields.due && page === 'calendar') fields.due = ui.day;
-  const task = newTask(fields);
-  state.tasks.push(task);
-  quickInput.value = '';
-  preview();
-  search.value = '';
-  commit();
-  toast(task.due ? `Ajoutée pour : ${friendlyDate(task.due).toLowerCase()}` : 'Tâche ajoutée', () => { state.tasks = state.tasks.filter((t) => t.id !== task.id); });
+dialog.addEventListener('input', (e) => {
+  const form = e.target.form;
+  if (form?.dataset.form !== 'task') return;
+  const name = e.target.name === 'date' ? 'when' : e.target.name;
+  if (name === 'title') { if (!form.dataset.id) recognize(form); return; }
+  touched.add(name);
+  if (e.target.name === 'date') form.querySelector('[name=when][value=custom]').checked = true;
+  if (name === 'when') form.elements.date.hidden = form.elements.when.value !== 'custom';
 });
 
 document.addEventListener('submit', (e) => {
@@ -264,16 +361,40 @@ document.addEventListener('submit', (e) => {
     if (state.categories.some((c) => fold(c.name) === fold(name))) return toast('Cette catégorie existe déjà.');
     state.categories.push({ name, color: values.color });
   } else if (type === 'task') {
-    const task = findTask(id);
-    if (!values.title.trim()) return;
-    if (task) {
-      if (values.due !== task.due) task.repeatDay = 0;
-      Object.assign(task, values, { title: values.title.trim() });
-      task.subtasks = [...form.querySelectorAll('.subtask')].map((row) => ({
+    const existing = findTask(id);
+    let title = values.title.trim();
+    if (!existing && !keepText) title = parseQuick(title, state.categories).title || title;
+    if (!title) return;
+    const due = values.when === 'custom' ? values.date : values.when;
+    const fields = {
+      title, due: values.repeat && !due ? today() : due, time: values.time, repeat: values.repeat, category: values.category || '', details: values.details,
+      priority: values.important ? 'high' : existing && existing.priority !== 'high' ? existing.priority : 'medium',
+      subtasks: [...form.querySelectorAll('.subtask')].map((row) => ({
         id: row.dataset.sub, done: row.querySelector('[type=checkbox]').checked, title: row.querySelector('.input').value.trim(),
-      })).filter((s) => s.title);
+      })).filter((s) => s.title),
+    };
+    if (fields.time && !fields.due) fields.due = today();
+    if (existing) {
+      if (fields.due !== existing.due) existing.repeatDay = 0;
+      Object.assign(existing, fields);
+    } else {
+      const task = newTask({ ...fields, id: uid() });
+      state.tasks.push(task);
+      toast(task.due ? `Ajoutée pour : ${friendlyDate(task.due).toLowerCase()}` : 'Ajoutée sans date', () => { state.tasks = state.tasks.filter((t) => t.id !== task.id); });
     }
     dialog.close();
+  } else if (type === 'habit') {
+    const name = values.name.trim();
+    if (!name) return;
+    const habit = state.habits.find((h) => h.id === id);
+    if (habit) habit.name = name; else state.habits.push({ id: uid(), name, log: [] });
+    dialog.close();
+  } else if (type === 'item') {
+    const title = values.title.trim();
+    if (!title) return;
+    findList(id).items.push({ id: uid(), title, done: false });
+    commit();
+    return $('#item-input').focus();
   } else if (type === 'note') {
     if (!values.body.trim()) return;
     const note = { title: values.title.trim(), body: values.body, color: values.color || '', pinned: !!values.pinned, updatedAt: new Date().toISOString() };
@@ -286,7 +407,8 @@ document.addEventListener('submit', (e) => {
 
 view.addEventListener('change', (e) => {
   const el = e.target;
-  if (el.dataset.setting) { state.settings[el.dataset.setting] = el.value.trim(); commit(); }
+  if (el.dataset.listName) { const l = findList(el.dataset.listName); l.name = el.value.trim() || l.name; commit(); }
+  else if (el.dataset.setting) { state.settings[el.dataset.setting] = el.value.trim(); commit(); }
   else if (el.name === 'accent') { state.settings.accent = el.value; commit(); }
   else if (el.id === 'focus-task') { ui.focusTask = el.value; render(); }
   else if (el.id === 'import' && el.files[0]) {
@@ -323,20 +445,22 @@ view.addEventListener('drop', (e) => {
 // Glisser vers la droite pour terminer (tactile)
 let swipe = null;
 view.addEventListener('touchstart', (e) => {
-  const row = e.target.closest('.task:not(.done)');
+  const row = e.target.closest('.task[data-task]:not(.done)');
   swipe = row && { row, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0 };
 }, { passive: true });
 view.addEventListener('touchmove', (e) => {
   if (!swipe) return;
   const dx = e.touches[0].clientX - swipe.x;
   if (Math.abs(e.touches[0].clientY - swipe.y) > Math.abs(dx)) return;
-  swipe.dx = Math.max(0, dx);
-  swipe.row.style.transform = `translateX(${Math.min(swipe.dx, 120)}px)`;
+  swipe.dx = dx;
+  swipe.row.style.transform = `translateX(${Math.max(-120, Math.min(dx, 120))}px)`;
 }, { passive: true });
 const endSwipe = (e) => {
   if (!swipe) return;
   swipe.row.style.transform = '';
-  if (e.type === 'touchend' && swipe.dx > 90) toggle(swipe.row.dataset.task);
+  const id = swipe.row.dataset.task;
+  if (e.type === 'touchend' && swipe.dx > 90) toggle(id);
+  else if (e.type === 'touchend' && swipe.dx < -90) openDialog(postponeDialog(findTask(id)));
   swipe = null;
 };
 view.addEventListener('touchend', endSwipe);
@@ -344,16 +468,16 @@ view.addEventListener('touchcancel', endSwipe);
 
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || dialog.open || e.target.matches('input, textarea, select')) {
-    if (e.key === 'Escape' && e.target === search) { search.value = ''; search.blur(); render(); }
+    if (e.key === 'Escape' && e.target === search) { search.value = ''; searchBar.hidden = true; render(); }
     return;
   }
-  if (e.key === 'n') { e.preventDefault(); quickInput.focus(); }
-  else if (e.key === '/') { e.preventDefault(); search.focus(); }
+  if (e.key === 'n') { e.preventDefault(); addTask(); }
+  else if (e.key === '/') { e.preventDefault(); searchBar.hidden = false; search.focus(); }
   else if (NAV[Number(e.key) - 1]) location.hash = `#/${NAV[Number(e.key) - 1][0]}`;
 });
 
 search.addEventListener('input', render);
-window.addEventListener('hashchange', () => { search.value = ''; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { search.value = ''; searchBar.hidden = true; render(); window.scrollTo(0, 0); });
 window.addEventListener('storage', (e) => { if (e.key === KEY) { state = loadState(); render(); } });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 

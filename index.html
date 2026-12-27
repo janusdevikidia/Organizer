@@ -15,33 +15,27 @@
   <div class="app">
     <aside class="sidebar">
       <a class="brand" href="#/today"><img src="icons/icon.svg" alt="" width="32" height="32"> Organizer</a>
+      <button class="btn primary big" data-action="new-task"><span data-icon="plus"></span> Ajouter</button>
       <nav id="side-nav" aria-label="Navigation principale"></nav>
-      <p class="side-hint"><kbd>N</kbd> ajouter · <kbd>/</kbd> chercher</p>
     </aside>
 
     <div class="main">
       <header class="topbar">
-        <label class="search">
-          <span data-icon="search"></span>
-          <input id="search" type="search" placeholder="Rechercher une tâche ou une note" autocomplete="off" aria-label="Rechercher">
-        </label>
+        <button class="icon-btn" data-action="toggle-search" aria-label="Rechercher" data-icon="search"></button>
         <a class="icon-btn" href="#/settings" aria-label="Réglages" data-icon="settings"></a>
       </header>
+      <label class="search" id="search-bar" hidden>
+        <span data-icon="search"></span>
+        <input id="search" type="search" placeholder="Chercher une tâche, une liste, une note" autocomplete="off" aria-label="Rechercher">
+      </label>
 
       <div id="warning" class="warning" role="alert" hidden></div>
-
-      <form id="quick" class="quick" autocomplete="off">
-        <span data-icon="plus"></span>
-        <input id="quick-input" maxlength="200" placeholder="Ajouter : « Appeler Paul demain !urgent #perso »" aria-label="Nouvelle tâche" enterkeyhint="done">
-        <button class="btn primary" type="submit">Ajouter</button>
-        <div id="quick-preview" class="quick-preview" aria-live="polite"></div>
-      </form>
-
       <main id="view" tabindex="-1"></main>
       <noscript><p class="warning">Organizer a besoin de JavaScript.</p></noscript>
     </div>
   </div>
 
+  <button class="fab" data-action="new-task" aria-label="Ajouter une tâche" data-icon="plus"></button>
   <nav id="bottom-nav" class="bottom-nav" aria-label="Navigation mobile"></nav>
   <dialog id="dialog"></dialog>
   <div id="toast" class="toast" role="status" hidden></div>

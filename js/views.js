@@ -4,6 +4,9 @@
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const ICONS = {
+  lists: '<path d="M10 6h10M10 12h10M10 18h10"/><rect x="3" y="4" width="4" height="4" rx="1"/><rect x="3" y="10" width="4" height="4" rx="1"/><rect x="3" y="16" width="4" height="4" rx="1"/>',
+  later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
   today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.5 1.5M17.500 17.500 19 19M5 19l1.500-1.500M17.500 6.500 19 5"/>',
   tasks: '<path d="M9 6h12M9 12h12M9 18h12M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
@@ -25,20 +28,21 @@ const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
 function taskRow(t) {
   const d = t.due ? diffDays(t.due) : null;
   const done = t.subtasks.filter((s) => s.done).length;
+  const when = [t.due ? friendlyDate(t.due) : '', t.time].filter(Boolean).join(' · ');
   return `
   <article class="task ${t.priority} ${t.done ? 'done' : ''}" data-task="${t.id}">
     <button class="check" data-action="toggle" data-id="${t.id}" aria-label="${t.done ? 'Rouvrir' : 'Terminer'} : ${esc(t.title)}">${icon('check')}</button>
     <button class="task-body" data-action="edit" data-id="${t.id}">
       <span class="title">${esc(t.title)}</span>
       <span class="meta">
-        ${t.due ? `<span class="${t.done ? '' : d < 0 ? 'late' : d <= 1 ? 'soon' : ''}">${friendlyDate(t.due)}</span>` : ''}
+        ${when ? `<span class="${t.done ? '' : d !== null && d < 0 ? 'late' : d !== null && d <= 1 ? 'soon' : ''}">${when}</span>` : ''}
         ${t.category ? `<span><i class="dot" style="--c:${catColor(t.category)}"></i>${esc(t.category)}</span>` : ''}
-        ${t.priority === 'high' ? '<span>Urgente</span>' : ''}
+        ${t.priority === 'high' ? '<span class="late">Important</span>' : ''}
         ${t.repeat ? `<span>↻ ${REPEAT[t.repeat]}</span>` : ''}
         ${t.subtasks.length ? `<span>${done}/${t.subtasks.length} étapes</span>` : ''}
-        ${t.details ? '<span>Détails</span>' : ''}
       </span>
     </button>
+    ${!t.done && d !== null && d <= 0 ? `<button class="icon-btn" data-action="postpone" data-id="${t.id}" aria-label="Reporter : ${esc(t.title)}">${icon('later')}</button>` : ''}
   </article>`;
 }
 
@@ -47,49 +51,65 @@ const section = (title, tasks) => tasks.length ? `<h2>${title} · ${tasks.length
 const empty = (title, text, extra = '') => `<div class="empty"><strong>${title}</strong>${text}${extra}</div>`;
 const head = (title, sub = '', right = '') => `<div class="head"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${right}</div>`;
 
-function todayView() {
+const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || bySmart(a, b);
+
+function todayView(ui) {
   const now = today();
-  const open = state.tasks.filter((t) => !t.done).sort(bySmart);
-  const late = open.filter((t) => t.due && t.due < now);
-  const due = open.filter((t) => t.due === now);
+  const open = state.tasks.filter((t) => !t.done);
+  const late = open.filter((t) => t.due && t.due < now).sort(bySmart);
+  const due = open.filter((t) => t.due === now).sort(byTime);
   const done = state.tasks.filter((t) => t.done && t.doneAt === now);
+  const undated = open.filter((t) => !t.due).sort(bySmart);
   const total = late.length + due.length + done.length;
-  const ideas = open.filter((t) => !t.due || t.due > now).slice(0, 3);
   const hour = new Date().getHours();
   const hello = (hour < 18 && hour >= 5 ? 'Bonjour' : 'Bonsoir') + (state.settings.name ? `, ${esc(state.settings.name)}` : '');
   let html = head(hello, fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' }));
-  if (total) html += `<div class="progress" role="progressbar" aria-valuenow="${done.length}" aria-valuemax="${total}"><i style="width:${Math.round(done.length / total * 100)}%"></i></div><p class="sub">${done.length} sur ${total} pour aujourd'hui</p>`;
-  if (!state.tasks.length) {
-    return html + empty('Bienvenue dans Organizer', "Écris ta première tâche dans la barre d'ajout. Essaie « Acheter du pain demain #courses ».",
-      '<br><button class="btn" data-action="demo">Voir avec des exemples</button>');
+  if (!state.tasks.length && !state.habits.length) {
+    return html + empty('Bienvenue', 'Touche « Ajouter » pour noter ta première chose à faire.',
+      '<br><button class="btn primary" data-action="new-task">Ajouter une tâche</button> <button class="btn" data-action="demo">Voir un exemple</button>');
   }
-  html += section('En retard', late);
-  if (late.length > 1) html += '<p><button class="btn" data-action="reschedule">Tout reporter à aujourd\'hui</button></p>';
-  html += section("Aujourd'hui", due);
-  if (!late.length && !due.length) html += empty(done.length ? 'Journée bouclée 🎉' : "Rien de prévu aujourd'hui", 'Profite, ou avance sur la suite.');
-  html += section('À faire ensuite', ideas) + section("Terminées aujourd'hui", done);
+  if (total) {
+    html += `<a class="summary" href="#/stats"><span>${done.length} sur ${total} fait${done.length > 1 ? 's' : ''}</span><span>Ma progression ›</span></a>
+      <div class="progress" role="progressbar" aria-label="Progression du jour" aria-valuenow="${done.length}" aria-valuemax="${total}"><i style="width:${Math.round(done.length / total * 100)}%"></i></div>`;
+  }
+  if (late.length) {
+    html += `<div class="banner"><span><b>${plural(late.length, 'tâche')} en retard.</b> On fait le tri ?</span><button class="btn primary" data-action="plan">Préparer ma journée</button></div>`;
+  }
+  html += section('En retard', late) + section("Aujourd'hui", due);
+  if (!late.length && !due.length) html += empty(done.length ? 'Tout est fait 🎉' : "Rien de prévu aujourd'hui", 'Profite, ou avance sur la suite.');
+
+  html += `<h2>Habitudes</h2><div class="habits">${state.habits.map((h) => {
+    const on = h.log.includes(now), streak = streakOf(h.log);
+    return `<div class="habit ${on ? 'on' : ''}">
+      <button class="habit-main" data-action="habit" data-id="${h.id}" aria-pressed="${on}"><span class="check">${icon('check')}</span><span>${esc(h.name)}<small>${streak ? `${plural(streak, 'jour')} d'affilée` : 'À commencer'}</small></span></button>
+      <button class="icon-btn" data-action="edit-habit" data-id="${h.id}" aria-label="Modifier l'habitude ${esc(h.name)}">⋯</button></div>`;
+  }).join('')}<button class="habit add" data-action="edit-habit" data-id="">${icon('plus')} Habitude</button></div>`;
+
+  html += section('Quand tu as un moment', undated.slice(0, 3));
+  if (done.length) {
+    html += `<p><button class="btn" data-action="show-done">${ui.showDone ? 'Masquer' : 'Voir'} les terminées (${done.length})</button></p>`;
+    if (ui.showDone) html += taskList(done);
+  }
   return html;
 }
 
-function tasksView(ui) {
+const segmented = (items, current) => `<div class="segmented">${items.map(([id, label]) => `<a href="#/${id}" class="${id === current ? 'active' : ''}">${label}</a>`).join('')}</div>`;
+const planningSwitch = (current) => segmented([['planning', 'Liste'], ['calendar', 'Calendrier']], current);
+const listsSwitch = (current) => segmented([['lists', 'Listes'], ['notes', 'Notes']], current);
+
+function planningView(ui) {
   const chip = (value, label, color) => `<button class="chip ${ui.category === value ? 'active' : ''}" data-action="filter" data-value="${esc(value)}">${color ? `<i class="dot" style="--c:${color}"></i>` : ''}${esc(label)}</button>`;
-  const list = state.tasks.filter((t) => !ui.category || t.category === ui.category).sort(bySmart);
-  const open = list.filter((t) => !t.done);
-  const done = list.filter((t) => t.done).sort((a, b) => b.doneAt.localeCompare(a.doneAt));
-  const weekEnd = addDays(today(), 7);
-  let html = head('Tâches', plural(open.length, 'tâche') + ' à faire');
-  html += `<div class="chips">${chip('', 'Toutes')}${state.categories.map((c) => chip(c.name, c.name, c.color)).join('')}</div>`;
-  html += section('En retard', open.filter((t) => t.due && t.due < today()));
-  html += section('7 prochains jours', open.filter((t) => t.due >= today() && t.due <= weekEnd));
-  html += section('Plus tard', open.filter((t) => t.due > weekEnd));
-  html += section('Sans date', open.filter((t) => !t.due));
-  if (!open.length) html += empty('Tout est fait', 'Aucune tâche en attente ici.');
-  if (done.length) {
-    html += `<p><button class="btn" data-action="show-done">${ui.showDone ? 'Masquer' : 'Voir'} les terminées (${done.length})</button>
-      ${ui.showDone ? '<button class="btn danger" data-action="clear-done">Les supprimer</button>' : ''}</p>`;
-    if (ui.showDone) html += taskList(done.slice(0, 100));
-  }
-  return html;
+  const open = state.tasks.filter((t) => !t.done && (!ui.category || t.category === ui.category)).sort(bySmart);
+  const now = today(), tomorrow = addDays(now, 1), weekEnd = addDays(now, 7);
+  return head('Planning', plural(open.length, 'tâche') + ' à faire') + planningSwitch('planning')
+    + `<div class="chips">${chip('', 'Toutes')}${state.categories.map((c) => chip(c.name, c.name, c.color)).join('')}</div>`
+    + section('En retard', open.filter((t) => t.due && t.due < now))
+    + section("Aujourd'hui", open.filter((t) => t.due === now).sort(byTime))
+    + section('Demain', open.filter((t) => t.due === tomorrow).sort(byTime))
+    + section('Cette semaine', open.filter((t) => t.due > tomorrow && t.due <= weekEnd))
+    + section('Plus tard', open.filter((t) => t.due > weekEnd))
+    + section('Sans date', open.filter((t) => !t.due))
+    + (open.length ? '' : empty('Rien en attente', 'Touche « Ajouter » pour prévoir quelque chose.'));
 }
 
 function calendarView(ui) {
@@ -109,11 +129,11 @@ function calendarView(ui) {
     <button class="btn" data-action="month" data-value="0">Aujourd'hui</button>
     <button class="icon-btn" data-action="month" data-value="1" aria-label="Mois suivant">${icon('right')}</button></div>`;
   const dayTasks = state.tasks.filter((t) => t.due === ui.day).sort(bySmart);
-  return head(fmtDate(toISO(first), { month: 'long', year: 'numeric' }), 'Touche un jour pour voir ses tâches. À la souris, glisse une tâche pour la déplacer.', arrows)
-    + `<div class="calendar">${cells}</div>
+  return head(fmtDate(toISO(first), { month: 'long', year: 'numeric' }), 'Touche un jour pour voir ses tâches.', arrows)
+    + planningSwitch('calendar') + `<div class="calendar">${cells}</div>
     <h2>${fmtDate(ui.day, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
     ${dayTasks.length ? taskList(dayTasks) : empty('Journée libre', '')}
-    <p><button class="btn" data-action="new-on-day">${icon('plus')} Ajouter ce jour-là</button></p>`;
+    <p><button class="btn" data-action="new-task" data-due="${ui.day}">${icon('plus')} Ajouter ce jour-là</button></p>`;
 }
 
 function noteCard(n) {
@@ -125,9 +145,40 @@ function noteCard(n) {
 const sortNotes = (notes) => [...notes].sort((a, b) => (b.pinned - a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
 
 function notesView() {
-  return head('Notes', plural(state.notes.length, 'note'), `<button class="btn primary" data-action="new-note">${icon('plus')} Nouvelle note</button>`)
-    + (state.notes.length ? `<div class="notes">${sortNotes(state.notes).map(noteCard).join('')}</div>`
+  return head('Notes', plural(state.notes.length, 'note'), `<button class="btn" data-action="new-note">${icon('plus')} Nouvelle note</button>`)
+    + listsSwitch('notes') + (state.notes.length ? `<div class="notes">${sortNotes(state.notes).map(noteCard).join('')}</div>`
       : empty('Aucune note', 'Idées, listes, pense-bêtes : écris ce que tu veux garder.'));
+}
+
+const TEMPLATES = {
+  Courses: ['Pain', 'Lait', 'Fruits', 'Légumes'],
+  Valise: ['Papiers', 'Chargeur', 'Brosse à dents', 'Vêtements'],
+  'Ménage': ['Aspirateur', 'Poubelles', 'Lessive', 'Salle de bain'],
+  'Liste vide': [],
+};
+
+function listsView() {
+  return head('Listes', 'Courses, valise, ménage : coche, puis réutilise.') + listsSwitch('lists')
+    + `<div class="list">${state.lists.map((l) => {
+      const done = l.items.filter((i) => i.done).length;
+      return `<a class="list-card" href="#/list/${l.id}"><b>${esc(l.name)}</b><span>${done}/${l.items.length}</span><div class="progress"><i style="width:${l.items.length ? done / l.items.length * 100 : 0}%"></i></div></a>`;
+    }).join('')}</div>
+    <h2>Nouvelle liste</h2>
+    <div class="actions start">${Object.keys(TEMPLATES).map((n) => `<button class="chip" data-action="new-list" data-value="${n}">+ ${n}</button>`).join('')}</div>`;
+}
+
+function listView(ui, id) {
+  const l = state.lists.find((x) => x.id === id);
+  if (!l) return listsView();
+  const items = [...l.items].sort((a, b) => a.done - b.done);
+  return `<a class="back" href="#/lists">${icon('back')} Listes</a>
+    <input class="list-name" data-list-name="${l.id}" value="${esc(l.name)}" maxlength="60" aria-label="Nom de la liste">
+    <form class="add-item" data-form="item" data-id="${l.id}" autocomplete="off"><input id="item-input" class="input" name="title" maxlength="200" placeholder="Ajouter un élément" aria-label="Ajouter un élément" enterkeyhint="done"><button class="btn primary">Ajouter</button></form>
+    <div class="list">${items.map((i) => `<div class="task ${i.done ? 'done' : ''}">
+      <button class="check" data-action="item" data-list="${l.id}" data-id="${i.id}" aria-label="Cocher ${esc(i.title)}">${icon('check')}</button>
+      <span class="task-body title">${esc(i.title)}</span>
+      <button class="icon-btn" data-action="delete-item" data-list="${l.id}" data-id="${i.id}" aria-label="Retirer ${esc(i.title)}">✕</button></div>`).join('')}</div>
+    <p class="actions start"><button class="btn" data-action="uncheck" data-id="${l.id}">Tout décocher</button><button class="btn danger" data-action="delete-list" data-id="${l.id}">Supprimer la liste</button></p>`;
 }
 
 function focusView(ui) {
@@ -201,9 +252,9 @@ function settingsView() {
     </p>
   </div>
   <div class="card"><h2>Astuces</h2>
-    <p><b>Saisie rapide :</b> demain, vendredi, dans 3 jours, 12/02, !urgent, !basse, #travail, chaque lundi, tous les mois.</p>
-    <p><b>Clavier :</b> <kbd>N</kbd> ajouter, <kbd>/</kbd> chercher, <kbd>1</kbd> à <kbd>6</kbd> changer de vue, <kbd>Échap</kbd> fermer.</p>
-    <p><b>Mobile :</b> glisse une tâche vers la droite pour la terminer. Pour installer l'appli, choisis « Ajouter à l'écran d'accueil » dans le menu du navigateur.</p>
+    <p><b>En écrivant le titre :</b> « demain », « vendredi » ou « 12/02 » règlent la date tout seuls.</p>
+    <p><b>Clavier :</b> <kbd>N</kbd> ajouter, <kbd>/</kbd> chercher, <kbd>1</kbd> à <kbd>3</kbd> changer de vue, <kbd>Échap</kbd> fermer.</p>
+    <p><b>Mobile :</b> glisse une tâche vers la droite pour la terminer, vers la gauche pour la reporter. Pour installer l'appli, choisis « Ajouter à l'écran d'accueil » dans le menu du navigateur.</p>
   </div>`;
 }
 
@@ -211,33 +262,75 @@ function searchView(q) {
   const match = (...parts) => fold(parts.join(' ')).includes(fold(q));
   const tasks = state.tasks.filter((t) => match(t.title, t.details, t.category, ...t.subtasks.map((s) => s.title))).sort(bySmart);
   const notes = sortNotes(state.notes.filter((n) => match(n.title, n.body)));
-  return head('Recherche', plural(tasks.length + notes.length, 'résultat'))
+  const lists = state.lists.filter((l) => match(l.name, ...l.items.map((i) => i.title)));
+  const count = tasks.length + notes.length + lists.length;
+  return head('Recherche', plural(count, 'résultat'))
     + section('Tâches', tasks) + (notes.length ? `<h2>Notes · ${notes.length}</h2><div class="notes">${notes.map(noteCard).join('')}</div>` : '')
-    + (tasks.length + notes.length ? '' : empty('Aucun résultat', 'Essaie un autre mot.'));
+    + (lists.length ? `<h2>Listes</h2><div class="list">${lists.map((l) => `<a class="list-card" href="#/list/${l.id}"><b>${esc(l.name)}</b></a>`).join('')}</div>` : '')
+    + (count ? '' : empty('Aucun résultat', 'Essaie un autre mot.'));
 }
 
 const subtaskRow = (s) => `<div class="subtask" data-sub="${s.id}"><input type="checkbox" ${s.done ? 'checked' : ''} aria-label="Étape faite"><input class="input" value="${esc(s.title)}" maxlength="200" aria-label="Étape" placeholder="Étape"><button type="button" class="icon-btn" data-action="remove-sub" aria-label="Retirer l'étape">✕</button></div>`;
 
-function taskDialog(t) {
+const choice = (name, value, label, selected) => `<label class="pick"><input type="radio" name="${name}" value="${esc(value)}" ${value === selected ? 'checked' : ''}><span>${label}</span></label>`;
+
+function datePresets() {
+  const all = [[today(), "Aujourd'hui"], [addDays(today(), 1), 'Demain'], [nextWeekday(6), 'Week-end'], [nextWeekday(1), 'Semaine pro.'], ['', 'Sans date']];
+  return all.filter(([v], i) => all.findIndex((x) => x[0] === v) === i);
+}
+
+function taskDialog(t, isNew) {
   const names = state.categories.map((c) => c.name);
   if (t.category && !names.includes(t.category)) names.push(t.category);
-  const opts = (entries, selected) => entries.map(([v, l]) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(l)}</option>`).join('');
-  return `<form data-form="task" data-id="${t.id}">
-    <label class="field">Titre<input name="title" value="${esc(t.title)}" maxlength="200" required></label>
-    <div class="grid-2">
-      <label class="field">Date<input type="date" name="due" value="${t.due}"></label>
-      <label class="field">Répétition<select name="repeat">${opts(Object.entries(REPEAT), t.repeat)}</select></label>
-      <label class="field">Priorité<select name="priority">${opts(Object.entries(PRIORITY).map(([k, v]) => [k, v.label]), t.priority)}</select></label>
-      <label class="field">Catégorie<select name="category">${opts([['', 'Aucune'], ...names.map((n) => [n, n])], t.category)}</select></label>
-    </div>
-    <div class="field">Étapes</div><div id="subtasks">${t.subtasks.map(subtaskRow).join('')}</div>
-    <button type="button" class="btn" data-action="add-sub">${icon('plus')} Étape</button>
-    <label class="field" style="margin-top:14px">Détails<textarea name="details" rows="3" maxlength="5000">${esc(t.details)}</textarea></label>
+  const presets = datePresets();
+  const when = presets.some(([v]) => v === t.due) ? t.due : 'custom';
+  const more = !isNew && (t.time || t.repeat || t.subtasks.length || t.details || t.priority === 'high');
+  return `<form data-form="task" data-id="${isNew ? '' : t.id}" autocomplete="off">
+    <input class="big-input" name="title" value="${esc(t.title)}" maxlength="200" required placeholder="Que dois-tu faire ?" aria-label="Titre">
+    <p id="recognized" class="sub" hidden></p>
+    <div class="field">Quand ?</div>
+    <div class="picks">${presets.map(([v, l]) => choice('when', v, l, when)).join('')}${choice('when', 'custom', 'Autre date', when)}</div>
+    <input class="input" type="date" name="date" value="${t.due}" aria-label="Date" ${when === 'custom' ? '' : 'hidden'}>
+    <div class="field">Catégorie</div>
+    <div class="picks">${choice('category', '', 'Aucune', t.category)}${names.map((n) => choice('category', n, `<i class="dot" style="--c:${catColor(n)}"></i>${esc(n)}`, t.category)).join('')}</div>
+    <details ${more ? 'open' : ''}><summary>Plus d'options</summary>
+      <div class="grid-2">
+        <label class="field">Heure<input type="time" name="time" value="${t.time}"></label>
+        <label class="field">Répétition<select name="repeat">${Object.entries(REPEAT).map(([v, l]) => `<option value="${v}" ${v === t.repeat ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <label class="row"><input type="checkbox" name="important" ${t.priority === 'high' ? 'checked' : ''}> Important</label>
+      <div class="field">Étapes</div><div id="subtasks">${t.subtasks.map(subtaskRow).join('')}</div>
+      <button type="button" class="btn" data-action="add-sub">${icon('plus')} Étape</button>
+      <label class="field gap">Détails<textarea name="details" rows="3" maxlength="5000">${esc(t.details)}</textarea></label>
+    </details>
+    ${isNew ? '' : `<div class="actions start gap"><button type="button" class="btn" data-action="ics" data-id="${t.id}">${icon('calendar')} Ajouter à mon agenda</button><button type="button" class="btn" data-action="focus" data-id="${t.id}">${icon('focus')} Me concentrer</button></div>`}
     <div class="dialog-actions">
-      <button type="button" class="btn danger" data-action="delete-task" data-id="${t.id}">Supprimer</button><span class="spacer"></span>
-      <button type="button" class="btn" data-action="close">Annuler</button><button class="btn primary">Enregistrer</button>
+      ${isNew ? '' : `<button type="button" class="btn danger" data-action="delete-task" data-id="${t.id}">Supprimer</button>`}<span class="spacer"></span>
+      <button type="button" class="btn" data-action="close">Annuler</button><button class="btn primary">${isNew ? 'Ajouter' : 'Enregistrer'}</button>
     </div></form>`;
 }
+
+const postponeDialog = (t) => `<h3>Reporter « ${esc(t.title)} »</h3>
+  <div class="stack">
+    <button class="btn" data-action="move" data-id="${t.id}" data-value="${addDays(today(), 1)}">Demain</button>
+    <button class="btn" data-action="move" data-id="${t.id}" data-value="${nextWeekday(6)}">Ce week-end</button>
+    <button class="btn" data-action="move" data-id="${t.id}" data-value="${nextWeekday(1)}">La semaine prochaine</button>
+    <button class="btn" data-action="edit" data-id="${t.id}">Choisir une date</button>
+    <button class="btn" data-action="close">Annuler</button>
+  </div>`;
+
+function planDialog(t, position, total) {
+  const btn = (value, label, cls = '') => `<button class="btn ${cls}" data-action="decide" data-id="${t.id}" data-value="${value}">${label}</button>`;
+  return `<p class="sub">Préparer ma journée · ${position} sur ${total}</p>
+    <h3>${esc(t.title)}</h3><p class="sub">Prévue : ${fmtDate(t.due, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+    <div class="stack">${btn('today', "Je la fais aujourd'hui", 'primary')}${btn('tomorrow', 'Demain')}${btn('week', 'La semaine prochaine')}${btn('done', 'Déjà faite')}${btn('delete', 'Supprimer', 'danger')}
+    <button class="btn" data-action="close">Arrêter là</button></div>`;
+}
+
+const habitDialog = (h) => `<form data-form="habit" data-id="${h?.id || ''}" autocomplete="off">
+  <label class="field">Habitude à suivre chaque jour<input name="name" value="${esc(h?.name || '')}" maxlength="60" required placeholder="Lire 10 pages, marcher, méditer"></label>
+  <div class="dialog-actions">${h ? `<button type="button" class="btn danger" data-action="delete-habit" data-id="${h.id}">Supprimer</button>` : ''}<span class="spacer"></span>
+  <button type="button" class="btn" data-action="close">Annuler</button><button class="btn primary">Enregistrer</button></div></form>`;
 
 function noteDialog(n) {
   return `<form data-form="note" data-id="${n.id}">

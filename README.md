@@ -5,14 +5,13 @@ Sans compte ni serveur : les données restent dans ton navigateur.
 
 ## Fonctionnalités
 
-- **Saisie rapide** : `Appeler Paul demain !urgent #perso`, `Sport chaque lundi`, `Loyer 05/02 tous les mois`
-- **Aujourd'hui** : retards, tâches du jour, progression et suggestions
-- **Tâches** : catégories personnalisées, sous-tâches, priorités, répétitions
-- **Calendrier** : vue par mois, glisser-déposer sur ordinateur
-- **Notes** : couleurs et épinglage
-- **Concentration** : minuteur 25, 50 ou 5 minutes
-- **Statistiques** : tâches terminées, série de jours, temps de concentration
-- **Confort** : recherche, annulation, thèmes clair et sombre, raccourcis clavier, export et import
+- **Trois onglets** : Aujourd'hui, Planning (liste ou calendrier), Listes et notes
+- **Ajout en un geste** : un titre, puis « Demain », « Week-end » ou une date
+- **Préparer ma journée** : les retards se trient un par un
+- **Habitudes** quotidiennes avec série de jours
+- **Listes réutilisables** : courses, valise, ménage
+- **Rappels** : export d'une tâche vers l'agenda du téléphone (.ics)
+- **Et aussi** : sous-tâches, répétitions, minuteur, statistiques, recherche, annulation, thème sombre, hors ligne, sauvegarde
 
 ## Mise en ligne (GitHub Pages)
 
