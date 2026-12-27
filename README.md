@@ -1,33 +1,36 @@
 # Organizer
 
-**Organizer** est une application web légère et compaticle mobile développée avec Flask. Elle permet de gérer vos tâches quotidiennes et vos notes avec une interface moderne en "Glassmorphism".
+Tâches, calendrier, notes et concentration dans une application web rapide, installable et utilisable hors ligne.
+Sans compte ni serveur : les données restent dans ton navigateur.
 
----
+## Fonctionnalités
 
-## Fonctionnalités clés
+- **Saisie rapide** : `Appeler Paul demain !urgent #perso`, `Sport chaque lundi`, `Loyer 05/02 tous les mois`
+- **Aujourd'hui** : retards, tâches du jour, progression et suggestions
+- **Tâches** : catégories personnalisées, sous-tâches, priorités, répétitions
+- **Calendrier** : vue par mois, glisser-déposer sur ordinateur
+- **Notes** : couleurs et épinglage
+- **Concentration** : minuteur 25, 50 ou 5 minutes
+- **Statistiques** : tâches terminées, série de jours, temps de concentration
+- **Confort** : recherche, annulation, thèmes clair et sombre, raccourcis clavier, export et import
 
-* **Algorithme Smart Score :** Vos tâches sont automatiquement triées. Les urgences et les retards remontent dynamiquement en haut de la liste.
-* **Interface Responsive :** Design optimisé pour mobile avec une barre de navigation basse et des effets visuels modernes.
-* **Gestion des Tâches (CRUD) :** Ajoutez, modifiez, filtrez par catégorie (Travail, Perso, etc.) et gérez les priorités.
-* **Gestion des Notes :** Un espace simple pour capturer vos pensées rapidement.
-* **Dates Intelligentes :** Affichage convivial des échéances (ex: "Demain", "Dans 3 jours", "Retard de 2j !").
+## Mise en ligne (GitHub Pages)
 
----
+**Settings → Pages → Deploy from a branch**, branche principale, dossier **/ (root)**.
 
-## 🛠️ Installation Locale
+## En local
 
-1. Créer une web app sur Pythonanywhere en choisissant Flask et Python.
+```bash
+python -m http.server
+```
 
-2.  **Cloner le dépôt :**
-    ```bash
-    git clone https://github.com/janusdevikidia/Organizer.git
-    ```
+Puis ouvrir http://localhost:8000. N'importe quel serveur de fichiers statiques convient.
 
-3.  **Installer les dépendances :**
-    ```bash
-    pip install flask flask-sqlalchemy
-    ```
+## Bon à savoir
 
-4. Déplacer le fichier flask_app.py de ce dépôt dans /mysite
+- Chaque appareil et chaque navigateur a ses propres données. Utilise **Réglages → Exporter** pour sauvegarder ou transférer.
+- Le minuteur prévient uniquement tant que l'application reste ouverte.
 
-5. Reload l'App web
+## Licence
+
+MIT
