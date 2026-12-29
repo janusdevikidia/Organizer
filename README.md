@@ -5,8 +5,10 @@ Sans compte ni serveur : les données restent dans ton navigateur.
 
 ## Fonctionnalités
 
-- **Trois onglets** : Aujourd'hui, Planning (liste ou calendrier), Listes et notes
-- **Ajout en un geste** : un titre, puis « Demain », « Week-end » ou une date
+- **Trois onglets** : Boîte, Calendrier, Dossiers
+- **Dossiers** : vues rapides (échéances, épinglées, plus tard, terminées) et projets triables
+- **Saisie naturelle** : « Dentiste mardi à 14h » règle la date et l'heure
+- **Aides locales** : projet proposé, « Commence par ça », journée trop chargée, tâches souvent reportées
 - **Préparer ma journée** : les retards se trient un par un
 - **Habitudes** quotidiennes avec série de jours
 - **Listes réutilisables** : courses, valise, ménage

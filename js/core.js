@@ -10,11 +10,19 @@ const PRIORITY = {
   low: { label: 'Basse', weight: 0 },
 };
 const REPEAT = { '': 'Jamais', daily: 'Tous les jours', weekly: 'Toutes les semaines', monthly: 'Tous les mois' };
-const COLORS = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#64748b'];
+// Les anciennes couleurs restent valides : les données existantes sont conservées.
+const COLORS = ['#881337', '#feb63c', '#005031', '#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#64748b'];
+const PROJECT_ICONS = ['work', 'palette', 'home', 'study', 'cart', 'heart', 'star', 'folder'];
 const DEFAULT_CATEGORIES = [
-  { name: 'Perso', color: '#10b981' }, { name: 'Travail', color: '#6366f1' },
-  { name: 'Études', color: '#0ea5e9' }, { name: 'Courses', color: '#f59e0b' }, { name: 'Général', color: '#64748b' },
+  { name: 'Perso', color: '#005031', icon: 'home' }, { name: 'Travail', color: '#881337', icon: 'work' },
+  { name: 'Études', color: '#6366f1', icon: 'study' }, { name: 'Courses', color: '#feb63c', icon: 'cart' }, { name: 'Général', color: '#64748b', icon: 'folder' },
 ];
+const guessIcon = (name) => {
+  const n = String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const found = [['work', /travail|boulot|produit|pro\b|client/], ['home', /perso|maison|famille/], ['study', /etude|cours$|ecole|fac/],
+    ['cart', /courses|achat/], ['palette', /studio|crea|art|design/], ['heart', /sante|sport/]].find(([, re]) => re.test(n));
+  return found ? found[0] : 'folder';
+};
 
 // --- Dates (toujours en heure locale, format AAAA-MM-JJ) ---
 const pad = (n) => String(n).padStart(2, '0');
@@ -63,7 +71,7 @@ function nextWeekday(index) {
 }
 
 function parseQuick(text, categories) {
-  const result = { title: '', due: '', priority: 'medium', category: '', repeat: '' };
+  const result = { title: '', due: '', time: '', priority: 'medium', category: '', repeat: '' };
   let rest = ` ${text} `;
   // La recherche ignore les accents ; on retire les mêmes positions du texte original.
   const take = (regex, apply) => {
@@ -93,6 +101,12 @@ function parseQuick(text, categories) {
   take(rx('(?:toutes les semaines|chaque semaine)'), () => { result.repeat = 'weekly'; });
   take(rx('(?:tous les mois|chaque mois)'), () => { result.repeat = 'monthly'; });
 
+  // « à 14h », « à 9h30 », « à 18:00 », « à midi ». Le « à » évite de prendre « 2h de sport » pour une heure.
+  take(rx('a (?:(midi)|([01]?\\d|2[0-3]) ?(?:h ?([0-5]\\d)?|:([0-5]\\d)))'), (m) => {
+    result.time = m[1] ? '12:00' : `${pad(Number(m[2]))}:${m[3] || m[4] || '00'}`;
+  });
+  take(rx('ce soir'), () => { result.due = today(); result.time = result.time || '19:00'; });
+
   if (!result.due) {
     take(rx("apres[- ]demain"), () => { result.due = addDays(today(), 2); })
     || take(rx('demain'), () => { result.due = addDays(today(), 1); })
@@ -110,7 +124,7 @@ function parseQuick(text, categories) {
       result.due = iso;
     });
   }
-  if (result.repeat && !result.due) result.due = today();
+  if ((result.repeat || result.time) && !result.due) result.due = today();
   result.title = rest.replace(/\s+/g, ' ').trim();
   return result;
 }
@@ -126,7 +140,7 @@ function normalize(raw) {
   for (const c of list(raw.categories)) {
     const name = str(c.name, 30).trim();
     if (name && !categories.some((x) => fold(x.name) === fold(name))) {
-      categories.push({ name, color: COLORS.includes(c.color) ? c.color : COLORS[0] });
+      categories.push({ name, color: COLORS.includes(c.color) ? c.color : COLORS[0], icon: PROJECT_ICONS.includes(c.icon) ? c.icon : guessIcon(name) });
     }
   }
   if (!categories.length) categories.push(...DEFAULT_CATEGORIES.map((c) => ({ ...c })));
@@ -142,6 +156,7 @@ function normalize(raw) {
       category: str(t.category, 30),
       repeat: REPEAT[t.repeat] ? t.repeat : '',
       repeatDay: Number(t.repeatDay) || 0,
+      postponed: Math.min(99, Math.max(0, Math.floor(Number(t.postponed)) || 0)),
       subtasks: list(t.subtasks).map((s) => ({ id: safeId(s.id), title: str(s.title, 200), done: !!s.done })),
       done: !!t.done,
       doneAt: isDate(t.doneAt) ? t.doneAt : '',
@@ -162,6 +177,7 @@ function normalize(raw) {
       id: safeId(n.id),
       title: str(n.title, 120),
       body: str(n.body, 20000),
+      category: str(n.category, 30),
       pinned: !!n.pinned,
       color: COLORS.includes(n.color) ? n.color : '',
       updatedAt: isNaN(Date.parse(n.updatedAt)) ? new Date().toISOString() : n.updatedAt,
@@ -170,7 +186,9 @@ function normalize(raw) {
     settings: {
       name: str(raw.settings?.name, 30),
       theme: ['auto', 'light', 'dark'].includes(raw.settings?.theme) ? raw.settings.theme : 'auto',
-      accent: COLORS.includes(raw.settings?.accent) ? raw.settings.accent : COLORS[0],
+      // L'ancien indigo était la valeur par défaut : on passe au bordeaux, sauf choix fait depuis la refonte.
+      accent: COLORS.includes(raw.settings?.accent) && (raw.settings.style === 2 || raw.settings.accent !== '#6366f1') ? raw.settings.accent : COLORS[0],
+      style: 2,
     },
   };
 }
@@ -251,4 +269,64 @@ function toICS(t) {
     t.time ? 'TRIGGER:-PT10M' : 'TRIGGER:PT9H', 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR',
   ].filter(Boolean).join('\r\n');
+}
+
+
+// --- Aides « intelligentes » : règles simples, tout reste sur l'appareil ---
+const STOPWORDS = new Set('les des une aux pour avec dans sur par pas plus mon ma mes ton ta tes son ses the chez faire'.split(' '));
+const words = (text) => fold(text).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOPWORDS.has(w));
+
+// Propose un projet d'après les tâches déjà classées qui partagent des mots avec le titre.
+function suggestCategory(title, tasks, categories) {
+  const wanted = new Set(words(title));
+  const scores = {};
+  for (const t of tasks) {
+    if (!t.category || !categories.some((c) => c.name === t.category)) continue;
+    const common = new Set(words(t.title).filter((w) => wanted.has(w))).size;
+    if (common) scores[t.category] = (scores[t.category] || 0) + common;
+  }
+  const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+  if (!ranked.length) return '';
+  const total = ranked.reduce((sum, [, n]) => sum + n, 0);
+  return ranked[0][1] / total > 0.6 ? ranked[0][0] : '';
+}
+
+// La tâche par laquelle commencer, avec la raison affichée.
+function nextUp(tasks, clock) {
+  const now = today();
+  const open = tasks.filter((t) => !t.done && t.due && t.due <= now);
+  if (!open.length) return null;
+  const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+  const soon = open.filter((t) => t.due === now && t.time && minutes(t.time) - minutes(clock) <= 90 && minutes(t.time) - minutes(clock) >= -60)
+    .sort((a, b) => a.time.localeCompare(b.time))[0];
+  if (soon) return { task: soon, reason: `Prévue à ${soon.time}` };
+  const task = [...open].sort((a, b) => (b.priority === 'high') - (a.priority === 'high') || bySmart(a, b))[0];
+  const reason = task.priority === 'high' ? 'Marquée importante'
+    : task.due < now ? `En attente depuis ${-diffDays(task.due)} j` : "Prévue aujourd'hui";
+  return { task, reason };
+}
+
+const DAY_LIMIT = 6;
+
+// Journée trop chargée : quelles tâches déplacer, et vers quel jour le plus léger.
+function lightenPlan(tasks) {
+  const now = today();
+  const todays = tasks.filter((t) => !t.done && t.due === now);
+  if (todays.length <= DAY_LIMIT) return [];
+  const movable = todays.filter((t) => t.priority !== 'high' && !t.time && !t.repeat)
+    .sort(bySmart).reverse().slice(0, todays.length - DAY_LIMIT);
+  const load = {};
+  for (let i = 1; i <= 7; i++) load[addDays(now, i)] = tasks.filter((t) => !t.done && t.due === addDays(now, i)).length;
+  return movable.map((task) => {
+    const due = Object.keys(load).sort((a, b) => load[a] - load[b] || a.localeCompare(b))[0];
+    load[due]++;
+    return { task, due };
+  });
+}
+
+// Toute remise à plus tard passe par ici, pour repérer les tâches qui traînent.
+function reschedule(task, due) {
+  if (task.due && due && due > task.due && due > today()) task.postponed = (task.postponed || 0) + 1;
+  task.due = due;
+  task.repeatDay = 0;
 }
