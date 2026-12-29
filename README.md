@@ -5,10 +5,11 @@ Sans compte ni serveur : les données restent dans ton navigateur.
 
 ## Fonctionnalités
 
-- **Trois onglets** : Boîte, Calendrier, Dossiers
-- **Dossiers** : vues rapides (échéances, épinglées, plus tard, terminées) et projets triables
+- **Trois onglets** : Tâches, Calendrier, Projets
+- **Ajout en une ligne** ; coller une liste crée une tâche par ligne
+- **Projets** : tâches visibles sous chaque projet, vues rapides (échéances, épinglées, plus tard, terminées) et projets triables
 - **Saisie naturelle** : « Dentiste mardi à 14h » règle la date et l'heure
-- **Aides locales** : projet proposé, « Commence par ça », journée trop chargée, tâches souvent reportées
+- **Aides locales** : projet proposé, tâche « à faire d'abord », journée trop chargée, tâches souvent reportées
 - **Préparer ma journée** : les retards se trient un par un
 - **Habitudes** quotidiennes avec série de jours
 - **Listes réutilisables** : courses, valise, ménage

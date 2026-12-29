@@ -131,7 +131,7 @@ function parseQuick(text, categories) {
 
 // --- Stockage ---
 const str = (v, max) => String(v ?? '').slice(0, max);
-const safeId = (v) => /^[\w-]{1,40}$/.test(v) ? v : uid();
+const safeId = (v) => v && /^[\w-]{1,40}$/.test(v) ? v : uid();
 
 // Tout ce qui vient du stockage ou d'un fichier importé passe par ici.
 function normalize(raw) {

@@ -36,7 +36,14 @@
     </div>
   </div>
 
-  <button class="fab" data-action="new-task" aria-label="Ajouter une tâche" data-icon="plus"></button>
+  <form id="composer" class="composer" autocomplete="off" hidden>
+    <div id="composer-preview" class="composer-preview" aria-live="polite" hidden></div>
+    <div class="composer-row">
+      <input id="composer-input" maxlength="200" placeholder="Ajouter une tâche…" aria-label="Nouvelle tâche" enterkeyhint="send">
+      <button type="button" class="icon-btn" data-action="more-options" aria-label="Plus d'options" data-icon="settings"></button>
+      <button class="send" aria-label="Ajouter" data-icon="plus"></button>
+    </div>
+  </form>
   <nav id="bottom-nav" class="bottom-nav" aria-label="Navigation mobile"></nav>
   <dialog id="dialog"></dialog>
   <div id="toast" class="toast" role="status" hidden></div>

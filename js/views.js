@@ -40,109 +40,113 @@ const catColor = (name) => state.categories.find((c) => c.name === name)?.color 
 const projectHref = (name) => `#/project/${encodeURIComponent(name)}`;
 const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
 
-function taskRow(t) {
+function taskRow(t, opts = {}) {
   const d = t.due ? diffDays(t.due) : null;
   const done = t.subtasks.filter((s) => s.done).length;
-  const when = [t.due ? friendlyDate(t.due) : '', t.time].filter(Boolean).join(' · ');
+  const when = [t.due && !(opts.hideDate && d === 0) && !(opts.hideDay) ? friendlyDate(t.due) : '', t.time].filter(Boolean).join(' · ');
+  const open = !!opts.open?.has(t.id);
   return `
-  <article class="task ${t.priority} ${t.done ? 'done' : ''}" data-task="${t.id}">
+  <article class="task ${t.priority} ${t.done ? 'done' : ''} ${opts.first === t.id ? 'first' : ''}" data-task="${t.id}">
     <button class="check" data-action="toggle" data-id="${t.id}" aria-label="${t.done ? 'Rouvrir' : 'Terminer'} : ${esc(t.title)}">${icon('check')}</button>
     <button class="task-body" data-action="edit" data-id="${t.id}">
+      ${opts.first === t.id ? `<span class="first-label">À faire d'abord · ${opts.reason}</span>` : ''}
       <span class="title">${esc(t.title)}</span>
       <span class="meta">
         ${when ? `<span class="${t.done ? '' : d !== null && d < 0 ? 'late' : d !== null && d <= 1 ? 'soon' : ''}">${when}</span>` : ''}
-        ${t.category ? `<span><i class="dot" style="--c:${catColor(t.category)}"></i>${esc(t.category)}</span>` : ''}
+        ${t.category && !opts.hideProject ? `<span><i class="dot" style="--c:${catColor(t.category)}"></i>${esc(t.category)}</span>` : ''}
         ${t.priority === 'high' ? '<span class="late">Important</span>' : ''}
         ${t.repeat ? `<span>↻ ${REPEAT[t.repeat]}</span>` : ''}
         ${!t.done && t.postponed >= 3 ? `<span class="soon">Reportée ${t.postponed} fois</span>` : ''}
-        ${t.subtasks.length ? `<span>${done}/${t.subtasks.length} étapes</span>` : ''}
       </span>
     </button>
+    ${t.subtasks.length ? `<button class="steps-toggle" data-action="expand" data-id="${t.id}" aria-expanded="${open}" aria-label="Étapes de ${esc(t.title)}">${done}/${t.subtasks.length} ${open ? '▴' : '▾'}</button>` : ''}
     ${!t.done && d !== null && d <= 0 ? `<button class="icon-btn" data-action="postpone" data-id="${t.id}" aria-label="Reporter : ${esc(t.title)}">${icon('later')}</button>` : ''}
+    ${open && t.subtasks.length ? `<ul class="steps">${t.subtasks.map((x) => `<li><label><input type="checkbox" data-step="${x.id}" data-id="${t.id}" ${x.done ? 'checked' : ''}><span>${esc(x.title)}</span></label></li>`).join('')}</ul>` : ''}
   </article>`;
 }
 
-const taskList = (tasks) => `<div class="list">${tasks.map(taskRow).join('')}</div>`;
-const section = (title, tasks) => tasks.length ? `<h2>${title} · ${tasks.length}</h2>${taskList(tasks)}` : '';
+const taskList = (tasks, opts) => `<div class="list">${tasks.map((t) => taskRow(t, opts)).join('')}</div>`;
+const section = (title, tasks, opts, cls = '') => tasks.length ? `<h2 class="${cls}">${title} <span class="n">${tasks.length}</span></h2>${taskList(tasks, opts)}` : '';
 const empty = (title, text, extra = '') => `<div class="empty"><strong>${title}</strong>${text}${extra}</div>`;
 const head = (title, sub = '', right = '') => `<div class="head"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${right}</div>`;
 
 const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || bySmart(a, b);
 
+const TABS = [['today', "Aujourd'hui"], ['next', 'À venir'], ['all', 'Tout']];
+
 function inboxView(ui) {
   const now = today();
-  const open = state.tasks.filter((t) => !t.done);
+  const mine = state.tasks.filter((t) => !ui.category || t.category === ui.category);
+  const open = mine.filter((t) => !t.done);
   const late = open.filter((t) => t.due && t.due < now).sort(bySmart);
   const due = open.filter((t) => t.due === now).sort(byTime);
-  const done = state.tasks.filter((t) => t.done && t.doneAt === now);
+  const done = mine.filter((t) => t.done && t.doneAt === now);
   const undated = open.filter((t) => !t.due).sort(bySmart);
-  const total = late.length + due.length + done.length;
+  const future = open.filter((t) => t.due > now).sort((a, b) => a.due.localeCompare(b.due) || byTime(a, b));
   const clock = new Date();
   const hour = clock.getHours();
   const hello = (hour < 18 && hour >= 5 ? 'Bonjour' : 'Bonsoir') + (state.settings.name ? `, ${esc(state.settings.name)}` : '');
-  let html = head(hello, fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' }));
+  const total = late.length + due.length + done.length;
+  let html = head(hello, `${fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' })}${total ? ` · <a href="#/stats">${done.length} sur ${total} fait${done.length > 1 ? 's' : ''}</a>` : ''}`);
   if (!state.tasks.length && !state.habits.length) {
-    return html + empty('Bienvenue', 'Touche « + » pour noter ta première chose à faire.',
-      '<br><button class="btn primary" data-action="new-task">Ajouter une tâche</button> <button class="btn" data-action="demo">Voir un exemple</button>');
+    return html + empty('Bienvenue', 'Écris ta première tâche dans le champ en bas, puis Entrée.',
+      '<br><button class="btn" data-action="demo">Voir un exemple</button>');
   }
-  if (total) {
-    html += `<a class="summary" href="#/stats"><span>${done.length} sur ${total} fait${done.length > 1 ? 's' : ''}</span><span>Ma progression ›</span></a>
-      <div class="progress" role="progressbar" aria-label="Progression du jour" aria-valuenow="${done.length}" aria-valuemax="${total}"><i style="width:${Math.round(done.length / total * 100)}%"></i></div>`;
-  }
-  const first = nextUp(state.tasks, `${pad(hour)}:${pad(clock.getMinutes())}`);
-  if (first) {
-    const t = first.task;
-    html += `<section class="hero" aria-label="Commence par ça"><p>Commence par ça · ${first.reason}</p>
-      <button class="hero-title" data-action="edit" data-id="${t.id}">${esc(t.title)}</button>
-      <div><button class="btn primary" data-action="toggle" data-id="${t.id}">${icon('check')} Fait</button>
-      <button class="btn" data-action="focus" data-id="${t.id}">${icon('focus')} Me concentrer</button></div></section>`;
-  }
-  if (late.length) {
-    html += `<div class="banner"><span><b>${plural(late.length, 'tâche')} en retard.</b> On fait le tri ?</span><button class="btn" data-action="plan">Préparer ma journée</button></div>`;
-  }
-  const lighter = lightenPlan(state.tasks);
-  if (lighter.length) {
-    html += `<div class="banner warn"><span><b>Journée chargée : ${due.length} tâches.</b> J'en décale ${lighter.length} ?</span><button class="btn" data-action="lighten">Voir lesquelles</button></div>`;
-  }
-  html += section('En retard', late) + section("Aujourd'hui", due);
-  if (!late.length && !due.length) html += empty(done.length ? 'Tout est fait 🎉' : "Rien de prévu aujourd'hui", 'Profite, ou avance sur la suite.');
+  const counts = { today: late.length + due.length, next: future.length, all: open.length };
+  html += `<div class="segmented" role="group" aria-label="Période">${TABS.map(([id, label]) => `<button data-action="tab" data-value="${id}" class="${ui.tab === id ? 'active' : ''}" aria-pressed="${ui.tab === id}">${label} <small>${counts[id]}</small></button>`).join('')}</div>`;
+  const chip = (value, label, color) => `<button class="chip ${ui.category === value ? 'active' : ''}" data-action="filter" data-value="${esc(value)}">${color ? `<i class="dot" style="--c:${color}"></i>` : ''}${esc(label)}</button>`;
+  html += `<div class="chips">${chip('', 'Tous')}${state.categories.map((c) => chip(c.name, c.name, c.color)).join('')}</div>`;
+  const opts = { open: ui.expanded, hideProject: !!ui.category };
 
-  if (undated.length) {
-    html += `<div class="title-row"><h2>À trier · ${undated.length}</h2><button class="link" data-action="triage">Trier une par une</button></div>${taskList(undated.slice(0, 3))}`;
+  if (ui.tab === 'today') {
+    const first = nextUp(mine, `${pad(hour)}:${pad(clock.getMinutes())}`);
+    const marked = first && late.length + due.length > 1 ? { first: first.task.id, reason: first.reason } : {};
+    const lighter = ui.category ? [] : lightenPlan(state.tasks);
+    if (late.length > 1) html += `<div class="banner"><span><b>${late.length} tâches en retard.</b></span><button class="btn" data-action="plan">Trier</button></div>`;
+    if (lighter.length) html += `<div class="banner warn"><span><b>Journée chargée : ${due.length} tâches.</b></span><button class="btn" data-action="lighten">Alléger</button></div>`;
+    html += section('En retard', late, { ...opts, ...marked }, 'late')
+      + section("Aujourd'hui", due, { ...opts, ...marked, hideDate: true });
+    if (!late.length && !due.length) {
+      html += empty(done.length ? 'Tout est fait 🎉' : "Rien pour aujourd'hui", future.length ? 'Voici la suite.' : 'Profites-en.')
+        + section('Prochaines', future.slice(0, 5), opts);
+    }
+    html += section('Sans date', undated, opts);
+    if (done.length) {
+      html += `<button class="fold" data-action="show-done" aria-expanded="${ui.showDone}">Fait aujourd'hui <span class="n">${done.length}</span> ${ui.showDone ? '▴' : '▾'}</button>${ui.showDone ? taskList(done, opts) : ''}`;
+    }
+    if (!ui.category) html += habitsBlock();
+  } else if (ui.tab === 'next') {
+    const limit = addDays(now, 14);
+    const days = [...new Set(future.filter((t) => t.due <= limit).map((t) => t.due))];
+    html += days.map((day) => {
+      const name = day === addDays(now, 1) ? 'Demain' : fmtDate(day, { weekday: 'long', day: 'numeric', month: 'long' });
+      return section(name, future.filter((t) => t.due === day), { ...opts, hideDay: true });
+    }).join('') + section('Plus tard', future.filter((t) => t.due > limit), opts);
+    if (!future.length) html += empty('Rien à venir', 'Écris par exemple « Appeler Paul vendredi ».');
+  } else {
+    const ordered = (list) => [...list].sort(bySmart);
+    if (ui.category) html += section(esc(ui.category), ordered(open), opts);
+    else {
+      const names = state.categories.map((c) => c.name);
+      html += names.map((n) => section(esc(n), ordered(open.filter((t) => t.category === n)), { ...opts, hideProject: true })).join('')
+        + section('Sans projet', ordered(open.filter((t) => !names.includes(t.category))), opts);
+    }
+    if (!open.length) html += empty('Rien en attente', 'Écris une tâche dans le champ en bas.');
   }
+  return html;
+}
 
-  html += `<h2>Habitudes</h2><div class="habits">${state.habits.map((h) => {
+function habitsBlock() {
+  const now = today();
+  return `<h2>Habitudes</h2><div class="habits">${state.habits.map((h) => {
     const on = h.log.includes(now), streak = streakOf(h.log);
     return `<div class="habit ${on ? 'on' : ''}">
       <button class="habit-main" data-action="habit" data-id="${h.id}" aria-pressed="${on}"><span class="check">${icon('check')}</span><span>${esc(h.name)}<small>${streak ? `${plural(streak, 'jour')} d'affilée` : 'À commencer'}</small></span></button>
       <button class="icon-btn" data-action="edit-habit" data-id="${h.id}" aria-label="Modifier l'habitude ${esc(h.name)}">⋯</button></div>`;
   }).join('')}<button class="habit add" data-action="edit-habit" data-id="">${icon('plus')} Habitude</button></div>`;
-
-  if (done.length) {
-    html += `<p><button class="btn" data-action="show-done">${ui.showDone ? 'Masquer' : 'Voir'} les terminées (${done.length})</button></p>`;
-    if (ui.showDone) html += taskList(done);
-  }
-  return html;
 }
 
 const segmented = (items, current) => `<div class="segmented">${items.map(([id, label]) => `<a href="#/${id}" class="${id === current ? 'active' : ''}">${label}</a>`).join('')}</div>`;
-const planningSwitch = (current) => segmented([['calendar', 'Mois'], ['planning', 'Liste']], current);
-
-function planningView(ui) {
-  const chip = (value, label, color) => `<button class="chip ${ui.category === value ? 'active' : ''}" data-action="filter" data-value="${esc(value)}">${color ? `<i class="dot" style="--c:${color}"></i>` : ''}${esc(label)}</button>`;
-  const open = state.tasks.filter((t) => !t.done && (!ui.category || t.category === ui.category)).sort(bySmart);
-  const now = today(), tomorrow = addDays(now, 1), weekEnd = addDays(now, 7);
-  return head('Calendrier', plural(open.length, 'tâche') + ' à faire') + planningSwitch('planning')
-    + `<div class="chips">${chip('', 'Toutes')}${state.categories.map((c) => chip(c.name, c.name, c.color)).join('')}</div>`
-    + section('En retard', open.filter((t) => t.due && t.due < now))
-    + section("Aujourd'hui", open.filter((t) => t.due === now).sort(byTime))
-    + section('Demain', open.filter((t) => t.due === tomorrow).sort(byTime))
-    + section('Cette semaine', open.filter((t) => t.due > tomorrow && t.due <= weekEnd))
-    + section('Plus tard', open.filter((t) => t.due > weekEnd))
-    + section('Sans date', open.filter((t) => !t.due))
-    + (open.length ? '' : empty('Rien en attente', 'Touche « + » pour prévoir quelque chose.'));
-}
-
 function calendarView(ui) {
   const first = fromISO(`${ui.month}-01`);
   const start = addDays(toISO(first), -((first.getDay() + 6) % 7));
@@ -160,11 +164,12 @@ function calendarView(ui) {
     <button class="btn" data-action="month" data-value="0">Aujourd'hui</button>
     <button class="icon-btn" data-action="month" data-value="1" aria-label="Mois suivant">${icon('right')}</button></div>`;
   const dayTasks = state.tasks.filter((t) => t.due === ui.day).sort(bySmart);
-  return head(fmtDate(toISO(first), { month: 'long', year: 'numeric' }), 'Touche un jour pour voir ses tâches.', arrows)
-    + planningSwitch('calendar') + `<div class="calendar">${cells}</div>
+  const later = state.tasks.filter((t) => !t.done && t.due > ui.day).sort((a, b) => a.due.localeCompare(b.due) || byTime(a, b)).slice(0, 8);
+  return head(fmtDate(toISO(first), { month: 'long', year: 'numeric' }), '', arrows)
+    + `<div class="calendar">${cells}</div>
     <h2>${fmtDate(ui.day, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
-    ${dayTasks.length ? taskList(dayTasks) : empty('Journée libre', '')}
-    <p><button class="btn" data-action="new-task" data-due="${ui.day}">${icon('plus')} Ajouter ce jour-là</button></p>`;
+    ${dayTasks.length ? taskList(dayTasks, { open: ui.expanded, hideDay: true }) : '<p class="sub">Journée libre.</p>'}
+    ${section('Ensuite', later, { open: ui.expanded })}`;
 }
 
 function noteCard(n) {
@@ -175,7 +180,7 @@ function noteCard(n) {
 }
 const sortNotes = (notes) => [...notes].sort((a, b) => (b.pinned - a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
 
-const backLink = `<a class="back" href="#/folders">${icon('back')} Dossiers</a>`;
+const backLink = `<a class="back" href="#/folders">${icon('back')} Projets</a>`;
 const noteGrid = (notes) => `<div class="notes">${sortNotes(notes).map(noteCard).join('')}</div>`;
 
 function notesView() {
@@ -208,30 +213,36 @@ const QUICK = {
 };
 const quickItems = (q) => (q.tasks || q.notes)();
 
-function projectCard(c) {
-  const tasks = state.tasks.filter((t) => !t.done && t.category === c.name).length;
+function projectCard(c, ui) {
+  const tasks = state.tasks.filter((t) => !t.done && t.category === c.name).sort(bySmart);
   const notes = state.notes.filter((n) => n.category === c.name).length;
+  const shown = ui ? !ui.folded.has(c.name) : false;
   return `<article class="project" data-project="${esc(c.name)}">
-    <a href="${projectHref(c.name)}" draggable="false"><span class="tile" style="--c:${c.color}">${icon(c.icon)}</span>
-      <span><b>${esc(c.name)}</b><small>${plural(tasks, 'tâche')} • ${plural(notes, 'note')}</small></span></a>
-    <button class="handle" aria-label="Déplacer ${esc(c.name)} (glisser, ou flèches haut et bas)">${icon('drag')}</button>
+    <div class="project-head">
+      <a href="${projectHref(c.name)}" draggable="false"><span class="tile" style="--c:${c.color}">${icon(c.icon)}</span>
+        <span><b>${esc(c.name)}</b><small>${plural(tasks.length, 'tâche')} • ${plural(notes, 'note')}</small></span></a>
+      ${ui && tasks.length ? `<button class="steps-toggle" data-action="fold" data-value="${esc(c.name)}" aria-expanded="${shown}" aria-label="Tâches de ${esc(c.name)}">${shown ? '▴' : '▾'}</button>` : ''}
+      ${ui ? `<button class="handle" aria-label="Déplacer ${esc(c.name)} (glisser, ou flèches haut et bas)">${icon('drag')}</button>` : ''}
+    </div>
+    ${shown && tasks.length ? `<div class="project-tasks">${tasks.slice(0, 3).map((t) => taskRow(t, { open: ui.expanded, hideProject: true })).join('')}
+      ${tasks.length > 3 ? `<a class="more" href="${projectHref(c.name)}">Voir les ${tasks.length} tâches ›</a>` : ''}</div>` : ''}
   </article>`;
 }
 
-function foldersView() {
+function foldersView(ui) {
+  const loose = state.tasks.filter((t) => !t.done && !state.categories.some((c) => c.name === t.category)).sort(bySmart);
   return `<div class="folders-head">
-      <a class="round" href="#/inbox" aria-label="Retour à la Boîte">${icon('back')}</a>
-      <h1>Dossiers</h1>
+      <h1>Projets</h1>
       <button class="btn new" data-action="create">${icon('newfolder')} Nouveau</button>
     </div>
-    <label class="search field-search">${icon('search')}<input id="folder-search" type="search" placeholder="Rechercher un dossier, un tag..." autocomplete="off" aria-label="Rechercher"></label>
+    <label class="search field-search">${icon('search')}<input id="folder-search" type="search" placeholder="Rechercher une tâche, un projet, une note" autocomplete="off" aria-label="Rechercher"></label>
     <div id="folder-results" hidden></div>
     <div id="folder-content">
-      <h2 class="big">Vues rapides</h2>
       <div class="quick">${Object.entries(QUICK).map(([id, q]) => `<a class="quick-card ${id}" href="#/smart/${id}">
-        <span>${icon(q.icon)}<em>${quickItems(q).length}</em></span><b>${q.label}</b></a>`).join('')}</div>
-      <div class="title-row"><h2 class="big">Projets</h2><small>Maintenir pour trier</small></div>
-      <div class="projects" id="project-list">${state.categories.map(projectCard).join('')}</div>
+        ${icon(q.icon)}<b>${q.label}</b><em>${quickItems(q).length}</em></a>`).join('')}</div>
+      <div class="title-row"><h2 class="big">Mes projets</h2><small>Maintenir pour trier</small></div>
+      <div class="projects" id="project-list">${state.categories.map((c) => projectCard(c, ui)).join('')}</div>
+      ${section('Sans projet', loose, { open: ui.expanded })}
       <h2 class="big">Listes et notes</h2>
       <div class="list">
         <a class="list-card" href="#/notes"><b>Toutes les notes</b><span>${state.notes.length}</span></a>
@@ -247,10 +258,10 @@ function foldersView() {
 
 function smartView(ui, id) {
   const q = QUICK[id];
-  if (!q) return foldersView();
+  if (!q) return foldersView(ui);
   const items = quickItems(q);
   const body = !items.length ? empty('Rien ici', 'Cette vue se remplit toute seule.')
-    : q.notes ? noteGrid(items) : taskList(items);
+    : q.notes ? noteGrid(items) : taskList(items, { open: ui.expanded });
   return backLink + head(q.label, q.sub) + body
     + (id === 'done' && items.length ? '<p><button class="btn danger" data-action="clear-done">Supprimer les terminées</button></p>' : '');
 }
@@ -259,22 +270,22 @@ function projectView(ui, id) {
   let name = '';
   try { name = decodeURIComponent(id || ''); } catch (e) { /* adresse invalide */ }
   const c = state.categories.find((x) => x.name === name);
-  if (!c) return foldersView();
+  if (!c) return foldersView(ui);
   const tasks = state.tasks.filter((t) => t.category === name);
   const open = tasks.filter((t) => !t.done).sort(bySmart);
   const done = tasks.filter((t) => t.done);
   const notes = state.notes.filter((n) => n.category === name);
   return backLink
     + head(esc(name), `${plural(open.length, 'tâche')} • ${plural(notes.length, 'note')}`, `<button class="btn" data-action="edit-folder" data-value="${esc(name)}">Modifier</button>`)
-    + `<div class="actions start"><button class="btn primary" data-action="new-task">${icon('plus')} Tâche</button><button class="btn" data-action="new-note">${icon('plus')} Note</button></div>`
-    + section('À faire', open) + (notes.length ? `<h2>Notes · ${notes.length}</h2>${noteGrid(notes)}` : '')
-    + section('Terminées', done.slice(-10))
-    + (tasks.length || notes.length ? '' : empty('Projet vide', 'Ajoute une première tâche ou une note.'));
+    + `<div class="actions start"><button class="btn" data-action="new-note">${icon('plus')} Note</button></div>`
+    + section('À faire', open, { open: ui.expanded, hideProject: true }) + (notes.length ? `<h2>Notes · ${notes.length}</h2>${noteGrid(notes)}` : '')
+    + section('Terminées', done.slice(-10), { hideProject: true })
+    + (tasks.length || notes.length ? '' : empty('Projet vide', 'Écris une tâche en bas, ou ajoute une note.'));
 }
 
 function listView(ui, id) {
   const l = state.lists.find((x) => x.id === id);
-  if (!l) return foldersView();
+  if (!l) return foldersView(ui);
   const items = [...l.items].sort((a, b) => a.done - b.done);
   return `${backLink}
     <input class="list-name" data-list-name="${l.id}" value="${esc(l.name)}" maxlength="60" aria-label="Nom de la liste">
@@ -354,7 +365,7 @@ function settingsView() {
   </div>
   <div class="card"><h2>Astuces</h2>
     <p><b>En écrivant le titre :</b> « Dentiste mardi à 14h #perso !urgente » règle la date, l'heure, le projet et l'importance.</p>
-    <p><b>Clavier :</b> <kbd>N</kbd> ajouter, <kbd>/</kbd> chercher, <kbd>1</kbd> à <kbd>3</kbd> Boîte, Calendrier, Dossiers, <kbd>Échap</kbd> fermer.</p>
+    <p><b>Clavier :</b> <kbd>N</kbd> écrire une tâche, <kbd>/</kbd> chercher, <kbd>1</kbd> à <kbd>3</kbd> Tâches, Calendrier, Projets, <kbd>Échap</kbd> fermer.</p>
     <p><b>Mobile :</b> glisse une tâche vers la droite pour la terminer, vers la gauche pour la reporter. Pour installer l'appli, choisis « Ajouter à l'écran d'accueil » dans le menu du navigateur.</p>
   </div>`;
 }
@@ -367,7 +378,7 @@ function searchView(q, withHead = true) {
   const folders = state.categories.filter((c) => match(c.name));
   const count = tasks.length + notes.length + lists.length + folders.length;
   return (withHead ? head('Recherche', plural(count, 'résultat')) : '')
-    + (folders.length ? `<h2>Projets</h2><div class="projects">${folders.map(projectCard).join('')}</div>` : '')
+    + (folders.length ? `<h2>Projets</h2><div class="projects">${folders.map((c) => projectCard(c)).join('')}</div>` : '')
     + section('Tâches', tasks) + (notes.length ? `<h2>Notes · ${notes.length}</h2><div class="notes">${notes.map(noteCard).join('')}</div>` : '')
     + (lists.length ? `<h2>Listes</h2><div class="list">${lists.map((l) => `<a class="list-card" href="#/list/${l.id}"><b>${esc(l.name)}</b></a>`).join('')}</div>` : '')
     + (count ? '' : empty('Aucun résultat', 'Essaie un autre mot.'));

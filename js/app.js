@@ -4,9 +4,9 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view'), dialog = $('#dialog'), search = $('#search'), searchBar = $('#search-bar');
 
-const NAV = [['inbox', 'Boîte', 'inbox'], ['calendar', 'Calendrier', 'calendar'], ['folders', 'Dossiers', 'folder']];
-const SECTION = { planning: 'calendar', notes: 'folders', list: 'folders', project: 'folders', smart: 'folders', focus: 'folders', stats: 'folders', settings: 'folders' };
-const VIEWS = { inbox: inboxView, calendar: calendarView, planning: planningView, folders: foldersView, smart: smartView, project: projectView, list: listView, notes: notesView, focus: focusView, stats: statsView, settings: settingsView };
+const NAV = [['inbox', 'Tâches', 'tasks'], ['calendar', 'Calendrier', 'calendar'], ['folders', 'Projets', 'folder']];
+const SECTION = { notes: 'folders', list: 'folders', project: 'folders', smart: 'folders', focus: 'folders', stats: 'folders', settings: 'folders' };
+const VIEWS = { inbox: inboxView, calendar: calendarView, folders: foldersView, smart: smartView, project: projectView, list: listView, notes: notesView, focus: focusView, stats: statsView, settings: settingsView };
 const TIMER_KEY = 'organizer-timer';
 
 function loadTimer() {
@@ -17,7 +17,7 @@ function loadTimer() {
   return { length: 25, end: 0, left: 25 * 60 };
 }
 
-const ui = { category: '', showDone: false, month: today().slice(0, 7), day: today(), focusTask: '', timer: loadTimer() };
+const ui = { tab: 'today', expanded: new Set(), folded: new Set(), category: '', showDone: false, month: today().slice(0, 7), day: today(), focusTask: '', timer: loadTimer() };
 const currentRoute = () => location.hash.replace('#/', '').split('/');
 const currentPage = () => VIEWS[currentRoute()[0]] ? currentRoute()[0] : 'inbox';
 const currentProject = () => { try { return currentPage() === 'project' ? decodeURIComponent(currentRoute()[1]) : ''; } catch (e) { return ''; } };
@@ -55,6 +55,7 @@ function render() {
   if (folderQuery && $('#folder-search')) { $('#folder-search').value = folderQuery; filterFolders(); }
   document.body.dataset.page = q ? 'search' : page;
   renderNav(page);
+  updateComposer();
   applyTheme();
   $('#warning').textContent = storageProblem;
   $('#warning').hidden = !storageProblem;
@@ -131,16 +132,92 @@ function openDialog(html) {
 const editTask = (id) => findTask(id) && openDialog(taskDialog(findTask(id), false));
 
 function addTask(due) {
+  if (!due && !composer.hidden && !dialog.open) return composerInput.focus();
+  openFullDialog(due);
+}
+
+function openFullDialog(due, text = '') {
   const page = currentPage();
   const inFolder = page === 'project';
-  const draft = { id: '', title: '', due: due ?? (page === 'planning' || inFolder ? '' : today()), time: '', repeat: '', priority: 'medium', category: inFolder ? currentProject() : page === 'planning' ? ui.category : '', subtasks: [], details: '' };
+  const draft = { id: '', title: text, due: due ?? (inFolder ? '' : today()), time: '', repeat: '', priority: 'medium', category: inFolder ? currentProject() : page === 'inbox' ? ui.category : '', subtasks: [], details: '' };
   if (page === 'calendar' && !due) draft.due = ui.day;
   defaults = { due: draft.due, category: draft.category };
   openDialog(taskDialog(draft, true));
   touched = new Set(due ? ['when'] : []);
   keepText = false;
   dialog.querySelector('[name=title]').focus();
+  if (text) recognize(dialog.querySelector('form'));
 }
+
+// --- Ajout en une ligne : écrire, Entrée, c'est fait ---
+const composer = $('#composer'), composerInput = $('#composer-input');
+
+// La date et le projet par défaut suivent ce qui est affiché à l'écran.
+function context() {
+  const [page, id] = currentRoute();
+  const tab = { today: today(), next: addDays(today(), 1), all: '' };
+  if (page === 'calendar') return { due: ui.day, category: '' };
+  if (page === 'project') return { due: '', category: currentProject() };
+  if (page === 'smart') return { due: id === 'due' ? today() : '', category: '' };
+  return { due: tab[ui.tab], category: ui.category };
+}
+
+function draftFrom(text) {
+  const p = parseQuick(text, state.categories), c = context();
+  const category = p.category || c.category || suggestCategory(p.title, state.tasks, state.categories);
+  return { title: p.title || text.trim(), due: p.due || c.due, time: p.time, repeat: p.repeat, priority: p.priority, category };
+}
+
+function updateComposer() {
+  const [page, id] = currentRoute();
+  const visible = !search.value.trim() && (['inbox', 'calendar', 'project'].includes(currentPage()) || (page === 'smart' && ['due', 'later'].includes(id)));
+  composer.hidden = !visible;
+  document.body.classList.toggle('composing', visible);
+  preview();
+}
+
+function preview() {
+  const text = composerInput.value.trim();
+  const box = $('#composer-preview');
+  box.hidden = !text;
+  if (!text) return;
+  const d = draftFrom(text);
+  box.innerHTML = [d.due ? friendlyDate(d.due) : 'Sans date', d.time, d.category, d.priority === 'high' ? 'Important' : '', d.repeat ? REPEAT[d.repeat] : '']
+    .filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('');
+}
+
+// Une ligne par tâche : coller une liste crée toutes les tâches d'un coup.
+function quickAdd(lines) {
+  const added = [];
+  for (const line of lines) {
+    const text = line.replace(/^\s*(?:[-*•]|\d+[.)]|\[ ?\])\s*/, '').trim();
+    if (!text) continue;
+    const task = newTask({ ...draftFrom(text), id: uid() });
+    if (task) { state.tasks.push(task); added.push(task); }
+  }
+  if (!added.length) return;
+  commit();
+  const [one] = added;
+  const message = added.length > 1 ? `${added.length} tâches ajoutées`
+    : `Ajoutée : ${[one.due ? friendlyDate(one.due).toLowerCase() : 'sans date', one.category].filter(Boolean).join(' · ')}`;
+  toast(message, () => { state.tasks = state.tasks.filter((t) => !added.some((a) => a.id === t.id)); });
+}
+
+composerInput.addEventListener('input', preview);
+composerInput.addEventListener('paste', (e) => {
+  const text = e.clipboardData.getData('text');
+  if (!/\n./.test(text.trim())) return;
+  e.preventDefault();
+  quickAdd(text.split(/\r?\n/));
+});
+composer.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = composerInput.value;
+  composerInput.value = '';
+  quickAdd([text]);
+  preview();
+  composerInput.focus();
+});
 
 // Les mots comme « demain » dans le titre règlent les choix, tant qu'on n'y a pas touché.
 let touched = new Set(), keepText = false, defaults = {};
@@ -278,6 +355,10 @@ const ACTIONS = {
     render();
   },
   'new-task': (el) => addTask(el.dataset.due),
+  'more-options': () => { const text = composerInput.value; composerInput.value = ''; preview(); openFullDialog(context().due, text); },
+  tab: (el) => { ui.tab = el.dataset.value; render(); },
+  expand: (el) => { const { id } = el.dataset; if (!ui.expanded.delete(id)) ui.expanded.add(id); render(); },
+  fold: (el) => { const name = el.dataset.value; if (!ui.folded.delete(name)) ui.folded.add(name); render(); },
   'keep-text': () => { keepText = true; recognize(dialog.querySelector('form')); },
   postpone: (el) => openDialog(postponeDialog(findTask(el.dataset.id))),
   move: (el) => { dialog.close(); moveTask(el.dataset.id, el.dataset.value); },
@@ -460,7 +541,11 @@ document.addEventListener('submit', (e) => {
 
 view.addEventListener('change', (e) => {
   const el = e.target;
-  if (el.dataset.listName) { const l = findList(el.dataset.listName); l.name = el.value.trim() || l.name; commit(); }
+  if (el.dataset.step) {
+    const step = findTask(el.dataset.id)?.subtasks.find((x) => x.id === el.dataset.step);
+    if (step) { step.done = el.checked; commit(); }
+  }
+  else if (el.dataset.listName) { const l = findList(el.dataset.listName); l.name = el.value.trim() || l.name; commit(); }
   else if (el.dataset.setting) { state.settings[el.dataset.setting] = el.value.trim(); commit(); }
   else if (el.name === 'accent') { state.settings.accent = el.value; commit(); }
   else if (el.id === 'focus-task') { ui.focusTask = el.value; render(); }
@@ -497,7 +582,7 @@ view.addEventListener('drop', (e) => {
 // Glisser vers la droite pour terminer (tactile)
 let swipe = null;
 view.addEventListener('touchstart', (e) => {
-  const row = e.target.closest('.task[data-task]:not(.done)');
+  const row = !e.target.closest('.steps') && e.target.closest('.task[data-task]:not(.done)');
   swipe = row && { row, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0 };
 }, { passive: true });
 view.addEventListener('touchmove', (e) => {
@@ -550,9 +635,13 @@ const projectNames = (list) => [...list.querySelectorAll('[data-project]')].map(
 
 view.addEventListener('pointerdown', (e) => {
   const card = e.target.closest('#project-list .project');
-  if (!card || e.button) return;
+  if (!card || e.button || e.target.closest('.project-tasks, [data-action]')) return;
   const begin = () => {
     drag = { card, list: card.parentElement };
+    // Pendant le tri, les tâches se replient : les cartes restent courtes et la carte tenue reste sous le doigt.
+    const top = card.getBoundingClientRect().top;
+    drag.list.classList.add('sorting');
+    window.scrollBy(0, card.getBoundingClientRect().top - top);
     card.classList.add('dragging');
     navigator.vibrate?.(15);
   };
@@ -576,6 +665,7 @@ addEventListener('pointermove', (e) => {
 const drop = () => {
   if (!drag) return;
   drag.card.classList.remove('dragging');
+  drag.list.classList.remove('sorting');
   saveOrder(projectNames(drag.list));
   drag = null;
   justDragged = true;
